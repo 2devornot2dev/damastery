@@ -3,21 +3,24 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  Eye,
   FileText,
   Loader2,
   Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
-import Link from "next/link";
 import { QUESTION_TYPE_OPTIONS } from "@/context/form-context-config";
 import {
   createDocumentUploadUrl,
   deleteDocument,
   finalizeDocumentUpload,
+  getDocumentViewUrl,
   type DocumentListItem,
 } from "@/lib/actions/document-actions";
 import {
@@ -30,6 +33,63 @@ import {
   type QuestionType,
 } from "@/lib/validations/form-builder";
 
+const CHARS_PER_PAGE = 3000;
+const MAX_EST_PAGES = Math.round(MAX_TOTAL_DOCUMENT_CHARS / CHARS_PER_PAGE);
+
+interface PromptPreset {
+  id: string;
+  label: string;
+  titleHint: string;
+  questionCount: number;
+  allowedTypes: QuestionType[];
+  instructions: string;
+}
+
+const PROMPT_PRESETS: PromptPreset[] = [
+  {
+    id: "client-intake",
+    label: "Client Intake",
+    titleHint: "New Client Intake & Coaching Goals",
+    questionCount: 10,
+    allowedTypes: ["likert", "multiple_choice", "dropdown", "text_input"],
+    instructions:
+      "Create a warm, welcoming intake form covering coaching scope/boundaries, current challenges, 90-day goals, and preferred coaching cadence/style. Use 1–5 scale questions for readiness and confidence, multiple choice/dropdown for preferences, and short open-ended prompts for goals.",
+  },
+  {
+    id: "safety-check",
+    label: "Safety Check-In",
+    titleHint: "Client Wellbeing & Safety Screening",
+    questionCount: 8,
+    allowedTypes: ["likert", "multiple_choice", "text_input"],
+    instructions:
+      "Focus on emotional safety, stress bandwidth, current support systems, and whether clinical care or crisis resources are needed. Keep language calm, non-judgmental, and clearly non-clinical.",
+  },
+  {
+    id: "burnout-readiness",
+    label: "Readiness & Burnout",
+    titleHint: "Readiness & Burnout Self-Assessment",
+    questionCount: 8,
+    allowedTypes: ["likert", "text_input"],
+    instructions:
+      "Create mostly 1–5 scale self-assessment questions measuring emotional regulation, stress triggers, boundaries, and personal accountability, plus 1–2 short reflection questions.",
+  },
+  {
+    id: "session-feedback",
+    label: "Session Feedback",
+    titleHint: "Post-Session Reflection & Feedback",
+    questionCount: 6,
+    allowedTypes: ["likert", "dropdown", "text_input"],
+    instructions:
+      "Keep it concise and quick to complete. Ask about clarity, feeling supported, biggest takeaway, and preferred focus for the next session.",
+  },
+];
+
+function formatPages(chars: number): string {
+  if (chars === 0) return "0 pages";
+  const pages = chars / CHARS_PER_PAGE;
+  return pages < 1 ? "< 1 page" : `~${pages.toFixed(1).replace(/\.0$/, "")} pages`;
+}
+
 interface FormGeneratorProps {
   initialDocuments: DocumentListItem[];
 }
@@ -40,7 +100,11 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
   const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
 
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [showDefaultRules, setShowDefaultRules] = useState(false);
   const [titleHint, setTitleHint] = useState("");
   const [instructions, setInstructions] = useState("");
   const [targetQuestionCount, setTargetQuestionCount] = useState<number>(8);
@@ -89,6 +153,15 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     };
   }, [activeTaskId, router]);
 
+  function applyPreset(preset: PromptPreset) {
+    setActivePresetId(preset.id);
+    setTitleHint(preset.titleHint);
+    setTargetQuestionCount(preset.questionCount);
+    setAllowedTypes(preset.allowedTypes);
+    setInstructions(preset.instructions);
+    setError(null);
+  }
+
   function toggleDocument(id: string) {
     setError(null);
     setSelectedIds((prev) => {
@@ -102,6 +175,7 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
   }
 
   function toggleQuestionType(type: QuestionType) {
+    setActivePresetId(null);
     setAllowedTypes((prev) => {
       if (prev.includes(type)) {
         return prev.length === 1 ? prev : prev.filter((t) => t !== type);
@@ -110,16 +184,11 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     });
   }
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
+  async function processFile(file: File) {
     setIsUploading(true);
     setError(null);
 
     try {
-      // 1. Ask server for presigned S3 PUT URL
       const presigned = await createDocumentUploadUrl({
         fileName: file.name,
         contentType: file.type || "application/octet-stream",
@@ -131,7 +200,6 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
         return;
       }
 
-      // 2. Upload straight from browser -> S3
       const uploadRes = await fetch(presigned.uploadUrl, {
         method: "PUT",
         headers: { "Content-Type": file.type || "application/octet-stream" },
@@ -143,7 +211,6 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
         return;
       }
 
-      // 3. Server extracts text + saves Document row
       const finalized = await finalizeDocumentUpload({
         storageKey: presigned.storageKey,
         fileName: file.name,
@@ -165,6 +232,37 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setIsUploading(false);
+    }
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await processFile(file);
+  }
+
+  async function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setIsDragging(false);
+    if (isUploading) return;
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await processFile(file);
+  }
+
+  async function handleViewDoc(id: string) {
+    setOpeningDocId(id);
+    setError(null);
+    try {
+      const res = await getDocumentViewUrl(id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      window.open(res.url, "_blank", "noopener,noreferrer");
+    } finally {
+      setOpeningDocId(null);
     }
   }
 
@@ -228,8 +326,8 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
         </Link>
         <h1 className="text-3xl font-bold tracking-tight">Generate Form with AI</h1>
         <p className="text-muted-foreground">
-          Upload or select source documents, describe what you need, and edit the
-          generated draft before publishing.
+          Draft form questions from your coaching documents, then review and edit
+          every question before publishing.
         </p>
       </header>
 
@@ -239,18 +337,29 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
         </div>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        {/* Left: Documents */}
-        <section className="space-y-4 rounded-xl border bg-card p-5">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+        {/* Left: Saved Document Library + Dropzone */}
+        <section
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          className={`space-y-4 rounded-xl border p-5 transition-colors ${
+            isDragging ? "border-primary bg-primary/5" : "bg-card"
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-semibold">1. Source documents</h2>
               <p className="text-sm text-muted-foreground">
-                Select up to {MAX_DOCUMENTS_PER_BUILD} files (PDF, DOCX, TXT, MD).
+                Saved document library — drag &amp; drop or upload up to{" "}
+                {MAX_DOCUMENTS_PER_BUILD} files (PDF, DOCX, TXT, MD).
               </p>
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted">
               {isUploading ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
@@ -268,9 +377,14 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
           </div>
 
           {documents.length === 0 ? (
-            <div className="flex min-h-40 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+            <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
               <FileText className="mb-2 size-6 opacity-50" />
-              Upload a document to get started.
+              <p className="font-medium text-foreground">
+                Drop a PDF, DOCX, or TXT file here
+              </p>
+              <p className="mt-1 text-xs">
+                Files stay saved here so you can reuse them for future forms.
+              </p>
             </div>
           ) : (
             <ul className="divide-y rounded-lg border">
@@ -286,10 +400,10 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
                     <button
                       type="button"
                       onClick={() => toggleDocument(doc.id)}
-                      className={`flex size-5 shrink-0 items-center justify-center rounded border ${
+                      className={`flex size-5 shrink-0 items-center justify-center rounded border transition-colors ${
                         isSelected
                           ? "border-primary bg-primary text-primary-foreground"
-                          : "border-muted-foreground/30"
+                          : "border-muted-foreground/30 bg-background"
                       }`}
                     >
                       {isSelected && <Check className="size-3.5" />}
@@ -302,11 +416,28 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
                     >
                       <p className="truncate text-sm font-medium">{doc.title}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {doc.fileName}
-                        {doc.pageCount ? ` · ${doc.pageCount} pages` : ""} ·{" "}
-                        {doc.charCount.toLocaleString()} chars
+                        {doc.fileName} ·{" "}
+                        {doc.pageCount
+                          ? `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"}`
+                          : formatPages(doc.charCount)}
                       </p>
                     </button>
+
+                    {doc.storageKey && (
+                      <button
+                        type="button"
+                        onClick={() => handleViewDoc(doc.id)}
+                        disabled={openingDocId === doc.id}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                        title="View original document"
+                      >
+                        {openingDocId === doc.id ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Eye className="size-4" />
+                        )}
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -322,19 +453,23 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
             </ul>
           )}
 
-          {/* Character budget bar */}
+          {/* Friendly page-based budget bar */}
           <div className="space-y-1.5 pt-1">
             <div className="flex justify-between text-xs">
               <span className="text-muted-foreground">
-                Selected text budget ({selectedIds.length}/{MAX_DOCUMENTS_PER_BUILD} docs)
+                Selected ({selectedIds.length}/{MAX_DOCUMENTS_PER_BUILD} docs)
               </span>
               <span
                 className={
-                  isOverCharLimit ? "font-semibold text-red-600" : "text-muted-foreground"
+                  isOverCharLimit
+                    ? "font-semibold text-red-600"
+                    : "text-muted-foreground"
                 }
               >
-                {totalChars.toLocaleString()} /{" "}
-                {MAX_TOTAL_DOCUMENT_CHARS.toLocaleString()} chars
+                {formatPages(totalChars)} / ~{MAX_EST_PAGES} pages max
+                <span className="ml-1.5 opacity-60">
+                  ({totalChars.toLocaleString()} chars)
+                </span>
               </span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -353,17 +488,46 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
           </div>
         </section>
 
-        {/* Right: Settings */}
+        {/* Right: Prompt & Settings */}
         <aside className="space-y-5 rounded-xl border bg-card p-5 lg:sticky lg:top-6">
-          <h2 className="font-semibold">2. Form instructions</h2>
+          <div>
+            <h2 className="font-semibold">2. Prompt &amp; settings</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Pick a quick preset or write your own guidance below.
+            </p>
+          </div>
+
+          {/* Quick Presets */}
+          <div className="flex flex-wrap gap-1.5">
+            {PROMPT_PRESETS.map((preset) => {
+              const isActive = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    isActive
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
 
           <label className="block space-y-1.5 text-sm">
             <span className="font-medium">Title hint (optional)</span>
             <input
               type="text"
               value={titleHint}
-              onChange={(e) => setTitleHint(e.target.value)}
-              placeholder="e.g., Employee Pulse Check"
+              onChange={(e) => {
+                setActivePresetId(null);
+                setTitleHint(e.target.value);
+              }}
+              placeholder="e.g., Client Safety & Readiness Check-In"
               className="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none"
             />
           </label>
@@ -375,7 +539,10 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
               min={3}
               max={40}
               value={targetQuestionCount}
-              onChange={(e) => setTargetQuestionCount(Number(e.target.value) || 8)}
+              onChange={(e) => {
+                setActivePresetId(null);
+                setTargetQuestionCount(Number(e.target.value) || 8);
+              }}
               className="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none"
             />
           </label>
@@ -389,14 +556,16 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleQuestionType(opt.value)}
-                    className={`rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
                       active
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:bg-muted"
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted"
                     }`}
                   >
-                    {opt.label}
+                    <span>{opt.label}</span>
+                    {active && <Check className="size-3.5 shrink-0" />}
                   </button>
                 );
               })}
@@ -404,28 +573,61 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
           </div>
 
           <label className="block space-y-1.5 text-sm">
-            <span className="font-medium">Instructions (optional)</span>
+            <span className="font-medium">Prompt / instructions (optional)</span>
             <textarea
               rows={4}
               value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              placeholder="Focus on manager feedback, keep tone friendly, include mostly 1-5 scale questions..."
+              onChange={(e) => {
+                setActivePresetId(null);
+                setInstructions(e.target.value);
+              }}
+              placeholder="e.g., Focus on coaching boundaries, emotional readiness, and safety screening. Use a warm, supportive tone."
               className="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none"
             />
           </label>
 
-          <button
-            type="submit"
-            disabled={selectedIds.length === 0 || isOverCharLimit || isStarting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-          >
-            {isStarting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Sparkles className="size-4" />
+          {/* Read-only collapsible summary of built-in prompt */}
+          <div className="rounded-lg border bg-muted/40">
+            <button
+              type="button"
+              onClick={() => setShowDefaultRules((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              <span>What the AI does automatically</span>
+              <ChevronDown
+                className={`size-3.5 transition-transform ${
+                  showDefaultRules ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+            {showDefaultRules && (
+              <ul className="space-y-1 border-t px-3 py-2.5 text-xs text-muted-foreground">
+                <li>• Reads your selected documents and drafts neutral, clear questions.</li>
+                <li>• Uses only the question types checked above.</li>
+                <li>• Cites the source document &amp; quote for each question when grounded.</li>
+                <li>• Runs a second QA pass to remove duplicates and fix vague wording.</li>
+              </ul>
             )}
-            {isStarting ? "Starting…" : "Generate Form Draft"}
-          </button>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="submit"
+              disabled={selectedIds.length === 0 || isOverCharLimit || isStarting}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {isStarting ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Sparkles className="size-4" />
+              )}
+              {isStarting ? "Starting…" : "Generate Form Draft"}
+            </button>
+            <p className="text-center text-[11px] text-muted-foreground">
+              Creates a private <strong>Draft</strong> — nothing is published until
+              you review and edit every question.
+            </p>
+          </div>
         </aside>
       </div>
     </form>
