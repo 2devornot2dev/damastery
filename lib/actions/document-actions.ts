@@ -55,27 +55,38 @@ export async function createDocumentUploadUrl(params: {
   contentType: string;
   size: number;
 }) {
-  await requireAdmin();
+  try {
+    await requireAdmin();
 
-  const lower = params.fileName.toLowerCase();
-  const isAllowed = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
-  if (!isAllowed) {
-    return { ok: false as const, error: "Allowed types: PDF, DOCX, TXT, MD, CSV." };
+    if (!process.env.AWS_S3_BUCKET_NAME || !process.env.AWS_REGION) {
+      return { ok: false as const, error: "S3 environment variables are missing on the server." };
+    }
+
+    const lower = params.fileName.toLowerCase();
+    const isAllowed = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!isAllowed) {
+      return { ok: false as const, error: "Allowed types: PDF, DOCX, TXT, MD, CSV." };
+    }
+
+    if (params.size > MAX_UPLOAD_BYTES) {
+      return { ok: false as const, error: "File must be 10 MB or smaller." };
+    }
+
+    const key = buildDocumentKey(params.fileName, "documents");
+    const { url } = await getPresignedUploadUrl({
+      key,
+      contentType: params.contentType || "application/octet-stream",
+    });
+
+    return { ok: true as const, uploadUrl: url, storageKey: key };
+  } catch (err) {
+    console.error("[createDocumentUploadUrl]", err);
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to create upload URL.",
+    };
   }
-
-  if (params.size > MAX_UPLOAD_BYTES) {
-    return { ok: false as const, error: "File must be 10 MB or smaller." };
-  }
-
-  const key = buildDocumentKey(params.fileName, "documents");
-  const { url } = await getPresignedUploadUrl({
-    key,
-    contentType: params.contentType || "application/octet-stream",
-  });
-
-  return { ok: true as const, uploadUrl: url, storageKey: key };
 }
-
 export async function finalizeDocumentUpload(params: {
   storageKey: string;
   fileName: string;
