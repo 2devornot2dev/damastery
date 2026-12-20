@@ -9,7 +9,7 @@ import {
   getObjectBuffer,
   getPresignedUploadUrl,
   getPresignedViewUrl,
-} from "@/lib/aws";
+} from "@/lib/aws/s3";
 import { extractTextFromBuffer } from "@/lib/documents/extract-text";
 import { prisma } from "@/lib/prisma";
 
