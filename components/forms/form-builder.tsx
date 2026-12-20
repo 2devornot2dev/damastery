@@ -168,7 +168,7 @@ export function FormBuilder() {
   }
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="mx-auto w-full max-w-5xl space-y-6 pb-24">
       {/* Top sticky toolbar */}
       <div className="sticky top-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white/95 px-4 py-3 shadow-[0_2px_12px_rgba(8,27,42,0.06)] backdrop-blur">
         <div className="flex items-center gap-3">
@@ -294,7 +294,7 @@ export function FormBuilder() {
           isPreview
         />
       ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="grid items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
           {/* Desktop sticky mini sidebar */}
           <aside className="hidden lg:sticky lg:top-24 lg:block">
             <div className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-[0_1px_2px_rgba(8,27,42,0.04)]">
