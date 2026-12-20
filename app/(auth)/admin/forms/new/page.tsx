@@ -1,5 +1,5 @@
 // app/admin/forms/new/page.tsx
-import { FormGenerator } from "@/components/forms/forms-generator";
+import { FormGenerator } from "@/components/forms/generator/form-generator";
 import { listDocuments } from "@/lib/actions/document-actions";
 import { requireAdmin } from "@/lib/auth-guard";
 
