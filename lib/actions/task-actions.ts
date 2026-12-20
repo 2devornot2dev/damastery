@@ -11,12 +11,31 @@ import {
 import { requireAdmin } from "@/lib/auth-guard";
 
 export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
-  const input = triggerFormBuilderSchema.parse(rawInput);
+  console.log("[buildFormTask] START", {
+    region: process.env.AWS_REGION,
+    documentCount: rawInput?.documentIds?.length,
+    targetQuestionCount: rawInput?.targetQuestionCount,
+    allowedTypes: rawInput?.allowedTypes,
+  });
+
+  // TODO: add `await requireAdmin();` back once testing is done
+  const parsed = triggerFormBuilderSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    console.error("[buildFormTask] ZOD VALIDATION FAILED:", parsed.error.flatten());
+    return { ok: false as const, error: "Invalid form builder input." };
+  }
+  const input = parsed.data;
 
   // Pull selected documents from DB
   const docs = await prisma.document.findMany({
     where: { id: { in: input.documentIds } },
     select: { id: true, title: true, content: true, charCount: true },
+  });
+
+  console.log("[buildFormTask] DOCS LOADED", {
+    requested: input.documentIds.length,
+    found: docs.length,
+    titles: docs.map((d) => d.title),
   });
 
   if (docs.length === 0) {
@@ -25,6 +44,7 @@ export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
 
   const totalChars = docs.reduce((sum, d) => sum + (d.charCount || d.content.length), 0);
   if (totalChars > MAX_TOTAL_DOCUMENT_CHARS) {
+    console.warn("[buildFormTask] OVER CHAR LIMIT", { totalChars, max: MAX_TOTAL_DOCUMENT_CHARS });
     return {
       ok: false as const,
       error: `Selected documents exceed the ${MAX_TOTAL_DOCUMENT_CHARS.toLocaleString()} character limit (got ${totalChars.toLocaleString()}).`,
@@ -60,17 +80,38 @@ export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
     allowedTypes: input.allowedTypes,
   };
 
+  const payloadBytes = Buffer.byteLength(JSON.stringify(lambdaPayload), "utf8");
+
+  console.log("[buildFormTask] INVOKING LAMBDA", {
+    taskId: sTask.id,
+    functionName: "phdev-damastery-form-builder",
+    region: process.env.AWS_REGION,
+    webhookUrl,
+    payloadBytes,
+  });
+
   const command = createCommand({
     functionName: "phdev-damastery-form-builder",
     payload: lambdaPayload,
     invocationType: "Event",
   });
 
+  console.log("[buildFormTask] COMMAND SHAPE", {
+    FunctionName: command.input?.FunctionName,
+    InvocationType: command.input?.InvocationType,
+    hasPayload: Boolean(command.input?.Payload),
+  });
+
   try {
-    await lambda.send(command);
+    const res = await lambda.send(command);
+    console.log("[buildFormTask] LAMBDA SEND OK", {
+      statusCode: res.StatusCode, // expect 202 for Event
+      functionError: res.FunctionError,
+      requestId: res.$metadata?.requestId,
+    });
     return { ok: true as const, taskId: sTask.id };
   } catch (error) {
-    console.error("[buildFormTask] Lambda invoke failed:", error);
+    console.error("[buildFormTask] LAMBDA INVOKE FAILED:", error);
     await prisma.systemTask.update({
       where: { id: sTask.id },
       data: {
@@ -81,7 +122,10 @@ export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
         },
       },
     });
-    return { ok: false as const, error: "Failed to start form builder task." };
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Failed to start form builder task.",
+    };
   }
 }
 
