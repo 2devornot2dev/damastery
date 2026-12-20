@@ -249,6 +249,7 @@ model Document {
   content   String @db.Text // Extracted plain text from PDF/DOCX/etc.
   charCount Int // Precomputed on upload for fast budget checks
   pageCount Int?
+  storageKey String? @unique
 
   uploadedById String?
   uploadedBy   User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
