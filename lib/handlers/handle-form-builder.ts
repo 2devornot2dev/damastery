@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { prisma } from "../prisma";
+import { emitTaskProgressServer } from "../pusher";
 import { formBuilderWebhookPayloadSchema } from "../validations/form-builder";
 
 function slugifyKey(title: string): string {
@@ -14,20 +15,21 @@ function slugifyKey(title: string): string {
 
 export async function handleFormBuilder(taskId: string, rawBody: unknown) {
   const task = await prisma.systemTask.findUnique({
-  where: { id: taskId },
-  include: { form: { select: { id: true } } }, // was: generatedForm
-})
+    where: { id: taskId },
+    include: { form: { select: { id: true } } },
+  });
+
   if (!task) {
     return { status: 404, body: { error: "Task not found" } };
   }
 
   // Idempotency guard (Lambda async retries can fire webhooks twice)
-  if (task.form) { // was: task.generatedForm
-  return {
-    status: 200,
-    body: { ok: true, alreadyProcessed: true, formId: task.form.id },
-  };
-}
+  if (task.form) {
+    return {
+      status: 200,
+      body: { ok: true, alreadyProcessed: true, formId: task.form.id },
+    };
+  }
 
   const parsed = formBuilderWebhookPayloadSchema.safeParse(rawBody);
   if (!parsed.success) {
@@ -51,6 +53,13 @@ export async function handleFormBuilder(taskId: string, rawBody: unknown) {
         },
       },
     });
+
+    await emitTaskProgressServer(taskId, {
+      stage: "failed",
+      message: parsed.data.error,
+      progress: 0,
+    });
+
     return { status: 200, body: { ok: true, taskStatus: "FAILED" } };
   }
 
@@ -84,6 +93,14 @@ export async function handleFormBuilder(taskId: string, rawBody: unknown) {
     });
 
     return draftForm;
+  });
+
+  await emitTaskProgressServer(taskId, {
+    stage: "completed",
+    message: "Draft ready — redirecting to editor…",
+    progress: 100,
+    formId: createdForm.id,
+    title: createdForm.title,
   });
 
   return { status: 200, body: { ok: true, formId: createdForm.id } };

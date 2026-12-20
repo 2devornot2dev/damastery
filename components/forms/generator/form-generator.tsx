@@ -1,7 +1,7 @@
 // components/forms/generator/form-generator.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
@@ -35,6 +35,7 @@ interface FormGeneratorProps {
 
 export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
   const router = useRouter();
+  const hasRedirectedRef = useRef(false);
 
   const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -66,6 +67,21 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
   const isOverCharLimit = totalChars > MAX_TOTAL_DOCUMENT_CHARS;
   const canRun = selectedIds.length > 0 && !isOverCharLimit;
 
+  const handleTaskCompleted = useCallback(
+    (formId: string) => {
+      if (hasRedirectedRef.current) return;
+      hasRedirectedRef.current = true;
+      router.push(`/admin/forms/${formId}/edit`);
+    },
+    [router]
+  );
+
+  const handleTaskFailed = useCallback((message: string) => {
+    setActiveTaskId(null);
+    setError(message);
+  }, []);
+
+  // Fallback Postgres poll (8s) in case the WebSocket drops
   useEffect(() => {
     if (!activeTaskId) return;
 
@@ -77,22 +93,21 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
 
         if (res.status === "COMPLETED") {
           clearInterval(interval);
-          router.push(`/admin/forms/${res.formId}/edit`);
+          handleTaskCompleted(res.formId);
         } else if (res.status === "FAILED") {
           clearInterval(interval);
-          setActiveTaskId(null);
-          setError(res.error ?? "Form generation failed.");
+          handleTaskFailed(res.error ?? "Form generation failed.");
         }
       } catch {
         // Retry on next tick
       }
-    }, 3000);
+    }, 8000);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [activeTaskId, router]);
+  }, [activeTaskId, handleTaskCompleted, handleTaskFailed]);
 
   function resetPreviewIfEmpty(nextIds: string[]) {
     if (nextIds.length === 0) {
@@ -245,6 +260,7 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     e.preventDefault();
     if (!canRun) return;
 
+    hasRedirectedRef.current = false;
     setIsStarting(true);
     setError(null);
 
@@ -267,7 +283,13 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
   }
 
   if (activeTaskId) {
-    return <GeneratingState taskId={activeTaskId} />;
+    return (
+      <GeneratingState
+        taskId={activeTaskId}
+        onCompleted={handleTaskCompleted}
+        onFailed={handleTaskFailed}
+      />
+    );
   }
 
   return (
