@@ -8,6 +8,7 @@ import {
   TriggerFormBuilderInput,
   triggerFormBuilderSchema,
 } from "../validations/form-builder";
+import { requireAdmin } from "@/lib/auth-guard";
 
 export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
   const input = triggerFormBuilderSchema.parse(rawInput);
@@ -82,4 +83,39 @@ export async function buildFormTask(rawInput: TriggerFormBuilderInput) {
     });
     return { ok: false as const, error: "Failed to start form builder task." };
   }
+}
+
+
+
+export async function getFormBuilderTaskStatus(taskId: string) {
+  await requireAdmin();
+
+  const task = await prisma.systemTask.findUnique({
+    where: { id: taskId },
+    select: {
+      metadata: true,
+      form: { select: { id: true } },
+    },
+  });
+
+  if (!task) {
+    return { status: "FAILED" as const, error: "Task not found." };
+  }
+
+  const meta = (task.metadata ?? {}) as Record<string, unknown>;
+  const status = typeof meta.status === "string" ? meta.status : "PROCESSING";
+  const formId = task.form?.id ?? (typeof meta.formId === "string" ? meta.formId : undefined);
+
+  if (status === "COMPLETED" && formId) {
+    return { status: "COMPLETED" as const, formId };
+  }
+
+  if (status === "FAILED") {
+    return {
+      status: "FAILED" as const,
+      error: typeof meta.error === "string" ? meta.error : "Form generation failed.",
+    };
+  }
+
+  return { status: "PROCESSING" as const };
 }
