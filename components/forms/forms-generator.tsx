@@ -23,6 +23,7 @@ import {
   getDocumentViewUrl,
   type DocumentListItem,
 } from "@/lib/actions/document-actions";
+import { previewFormAction } from "@/lib/actions/preview-form-action";
 import {
   buildFormTask,
   getFormBuilderTaskStatus,
@@ -30,6 +31,7 @@ import {
 import {
   MAX_DOCUMENTS_PER_BUILD,
   MAX_TOTAL_DOCUMENT_CHARS,
+  type FormPreview,
   type QuestionType,
 } from "@/lib/validations/form-builder";
 
@@ -115,6 +117,9 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     "text_input",
   ]);
 
+  const [preview, setPreview] = useState<FormPreview | null>(null);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,10 +167,21 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     setError(null);
   }
 
+  function addTopicToInstructions(topic: string) {
+    setActivePresetId(null);
+    setInstructions((prev) =>
+      prev.trim() ? `${prev.trim()}\n- Focus on: ${topic}` : `Focus on: ${topic}`
+    );
+  }
+
   function toggleDocument(id: string) {
     setError(null);
     setSelectedIds((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.includes(id)) {
+        const next = prev.filter((item) => item !== id);
+        if (next.length === 0) setPreview(null);
+        return next;
+      }
       if (prev.length >= MAX_DOCUMENTS_PER_BUILD) {
         setError(`You can select up to ${MAX_DOCUMENTS_PER_BUILD} documents per build.`);
         return prev;
@@ -270,7 +286,34 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
     setError(null);
     await deleteDocument(id);
     setDocuments((prev) => prev.filter((d) => d.id !== id));
-    setSelectedIds((prev) => prev.filter((item) => item !== id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((item) => item !== id);
+      if (next.length === 0) setPreview(null);
+      return next;
+    });
+  }
+
+  async function handlePreview() {
+    if (selectedIds.length === 0 || isOverCharLimit) return;
+
+    setIsPreviewing(true);
+    setError(null);
+
+    const res = await previewFormAction({
+      documentIds: selectedIds,
+      instructions,
+      titleHint: titleHint.trim() || undefined,
+      allowedTypes,
+    });
+
+    setIsPreviewing(false);
+
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+
+    setPreview(res.preview);
   }
 
   async function handleGenerate(e: React.FormEvent) {
@@ -338,155 +381,219 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
       )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        {/* Left: Saved Document Library + Dropzone */}
-        <section
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          className={`space-y-4 rounded-xl border p-5 transition-colors ${
-            isDragging ? "border-primary bg-primary/5" : "bg-card"
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-semibold">1. Source documents</h2>
-              <p className="text-sm text-muted-foreground">
-                Saved document library — drag &amp; drop or upload up to{" "}
-                {MAX_DOCUMENTS_PER_BUILD} files (PDF, DOCX, TXT, MD).
-              </p>
+        {/* Left column: Document Library + Live Preview */}
+        <div className="space-y-6">
+          <section
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`space-y-4 rounded-xl border p-5 transition-colors ${
+              isDragging ? "border-primary bg-primary/5" : "bg-card"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-semibold">1. Source documents</h2>
+                <p className="text-sm text-muted-foreground">
+                  Saved document library — drag &amp; drop or upload up to{" "}
+                  {MAX_DOCUMENTS_PER_BUILD} files (PDF, DOCX, TXT, MD).
+                </p>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted">
+                {isUploading ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Upload className="size-4" />
+                )}
+                {isUploading ? "Processing…" : "Upload file"}
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md,.csv"
+                  disabled={isUploading}
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-background px-3 py-2 text-sm font-medium transition-colors hover:bg-muted">
-              {isUploading ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Upload className="size-4" />
-              )}
-              {isUploading ? "Processing…" : "Upload file"}
-              <input
-                type="file"
-                accept=".pdf,.docx,.txt,.md,.csv"
-                disabled={isUploading}
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </label>
-          </div>
-
-          {documents.length === 0 ? (
-            <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              <FileText className="mb-2 size-6 opacity-50" />
-              <p className="font-medium text-foreground">
-                Drop a PDF, DOCX, or TXT file here
-              </p>
-              <p className="mt-1 text-xs">
-                Files stay saved here so you can reuse them for future forms.
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y rounded-lg border">
-              {documents.map((doc) => {
-                const isSelected = selectedIds.includes(doc.id);
-                return (
-                  <li
-                    key={doc.id}
-                    className={`flex items-center gap-3 px-4 py-3 transition-colors ${
-                      isSelected ? "bg-primary/5" : "hover:bg-muted/50"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleDocument(doc.id)}
-                      className={`flex size-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                        isSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-muted-foreground/30 bg-background"
+            {documents.length === 0 ? (
+              <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                <FileText className="mb-2 size-6 opacity-50" />
+                <p className="font-medium text-foreground">
+                  Drop a PDF, DOCX, or TXT file here
+                </p>
+                <p className="mt-1 text-xs">
+                  Files stay saved here so you can reuse them for future forms.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y rounded-lg border">
+                {documents.map((doc) => {
+                  const isSelected = selectedIds.includes(doc.id);
+                  return (
+                    <li
+                      key={doc.id}
+                      className={`flex items-center gap-3 px-4 py-3 transition-colors ${
+                        isSelected ? "bg-primary/5" : "hover:bg-muted/50"
                       }`}
                     >
-                      {isSelected && <Check className="size-3.5" />}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleDocument(doc.id)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <p className="truncate text-sm font-medium">{doc.title}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {doc.fileName} ·{" "}
-                        {doc.pageCount
-                          ? `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"}`
-                          : formatPages(doc.charCount)}
-                      </p>
-                    </button>
-
-                    {doc.storageKey && (
                       <button
                         type="button"
-                        onClick={() => handleViewDoc(doc.id)}
-                        disabled={openingDocId === doc.id}
-                        className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-                        title="View original document"
+                        onClick={() => toggleDocument(doc.id)}
+                        className={`flex size-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-muted-foreground/30 bg-background"
+                        }`}
                       >
-                        {openingDocId === doc.id ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                          <Eye className="size-4" />
-                        )}
+                        {isSelected && <Check className="size-3.5" />}
                       </button>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDoc(doc.id)}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"
-                      title="Delete document"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                      <button
+                        type="button"
+                        onClick={() => toggleDocument(doc.id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-sm font-medium">{doc.title}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {doc.fileName} ·{" "}
+                          {doc.pageCount
+                            ? `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"}`
+                            : formatPages(doc.charCount)}
+                        </p>
+                      </button>
 
-          {/* Friendly page-based budget bar */}
-          <div className="space-y-1.5 pt-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-muted-foreground">
-                Selected ({selectedIds.length}/{MAX_DOCUMENTS_PER_BUILD} docs)
-              </span>
-              <span
-                className={
-                  isOverCharLimit
-                    ? "font-semibold text-red-600"
-                    : "text-muted-foreground"
-                }
-              >
-                {formatPages(totalChars)} / ~{MAX_EST_PAGES} pages max
-                <span className="ml-1.5 opacity-60">
-                  ({totalChars.toLocaleString()} chars)
+                      {doc.storageKey && (
+                        <button
+                          type="button"
+                          onClick={() => handleViewDoc(doc.id)}
+                          disabled={openingDocId === doc.id}
+                          className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                          title="View original document"
+                        >
+                          {openingDocId === doc.id ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : (
+                            <Eye className="size-4" />
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDoc(doc.id)}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"
+                        title="Delete document"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {/* Friendly page-based budget bar */}
+            <div className="space-y-1.5 pt-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-muted-foreground">
+                  Selected ({selectedIds.length}/{MAX_DOCUMENTS_PER_BUILD} docs)
                 </span>
-              </span>
+                <span
+                  className={
+                    isOverCharLimit
+                      ? "font-semibold text-red-600"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {formatPages(totalChars)} / ~{MAX_EST_PAGES} pages max
+                  <span className="ml-1.5 opacity-60">
+                    ({totalChars.toLocaleString()} chars)
+                  </span>
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full transition-all ${
+                    isOverCharLimit ? "bg-red-500" : "bg-primary"
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      (totalChars / MAX_TOTAL_DOCUMENT_CHARS) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div
-                className={`h-full transition-all ${
-                  isOverCharLimit ? "bg-red-500" : "bg-primary"
-                }`}
-                style={{
-                  width: `${Math.min(
-                    100,
-                    (totalChars / MAX_TOTAL_DOCUMENT_CHARS) * 100
-                  )}%`,
-                }}
-              />
-            </div>
-          </div>
-        </section>
+          </section>
+
+          {/* Fast Live Preview */}
+          {preview && (
+            <section className="space-y-4 rounded-xl border bg-card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">
+                    Live preview: {preview.suggestedTitle}
+                  </h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    {preview.angleSummary}
+                  </p>
+                </div>
+                <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  Not saved yet
+                </span>
+              </div>
+
+              {preview.detectedTopics.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Topics found (click one to add to your prompt):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {preview.detectedTopics.map((topic) => (
+                      <button
+                        key={topic}
+                        type="button"
+                        onClick={() => addTopicToInstructions(topic)}
+                        className="rounded-full border bg-background px-2.5 py-1 text-xs transition-colors hover:border-primary hover:text-primary"
+                      >
+                        + {topic}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <ul className="space-y-2.5">
+                {preview.sampleQuestions.map((q, idx) => (
+                  <li key={idx} className="rounded-lg border bg-background p-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
+                        {q.type.replace("_", " ")}
+                      </span>
+                      {q.whyFromDoc && (
+                        <span className="truncate text-[11px] text-muted-foreground">
+                          From: {q.whyFromDoc}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-medium">{q.label}</p>
+                    {q.detail && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {q.detail}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
 
         {/* Right: Prompt & Settings */}
         <aside className="space-y-5 rounded-xl border bg-card p-5 lg:sticky lg:top-6">
@@ -612,6 +719,29 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
 
           <div className="space-y-2">
             <button
+              type="button"
+              onClick={handlePreview}
+              disabled={
+                selectedIds.length === 0 ||
+                isOverCharLimit ||
+                isPreviewing ||
+                isStarting
+              }
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-50"
+            >
+              {isPreviewing ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Eye className="size-4" />
+              )}
+              {isPreviewing
+                ? "Previewing…"
+                : preview
+                  ? "Refresh Preview"
+                  : "Preview Sample Questions"}
+            </button>
+
+            <button
               type="submit"
               disabled={selectedIds.length === 0 || isOverCharLimit || isStarting}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
@@ -623,6 +753,7 @@ export function FormGenerator({ initialDocuments }: FormGeneratorProps) {
               )}
               {isStarting ? "Starting…" : "Generate Form Draft"}
             </button>
+
             <p className="text-center text-[11px] text-muted-foreground">
               Creates a private <strong>Draft</strong> — nothing is published until
               you review and edit every question.
