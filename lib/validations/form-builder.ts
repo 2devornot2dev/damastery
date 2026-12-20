@@ -71,6 +71,35 @@ export const formBuilderWebhookPayloadSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
+export const previewFormInputSchema = z.object({
+  documentIds: z.array(z.string().cuid()).min(1).max(MAX_DOCUMENTS_PER_BUILD),
+  instructions: z.string().max(2000).optional().default(""),
+  titleHint: z.string().max(120).optional(),
+  allowedTypes: z
+    .array(questionTypeSchema)
+    .min(1)
+    .optional()
+    .default(["likert", "multiple_choice", "dropdown", "text_input"]),
+});
+
+export const formPreviewSchema = z.object({
+  suggestedTitle: z.string(),
+  angleSummary: z.string(), // 1-sentence plain-English explanation of what the full form will focus on
+  detectedTopics: z.array(z.string()).max(8),
+  sampleQuestions: z
+    .array(
+      z.object({
+        type: questionTypeSchema,
+        label: z.string(),
+        detail: z.string().nullable().optional(), // e.g., "1 = Strongly Disagree ... 5 = Strongly Agree" or "Options: A, B, C"
+        whyFromDoc: z.string().nullable().optional(), // short phrase explaining which part of the doc inspired it
+      })
+    )
+    .min(1)
+    .max(5),
+});
+
+export type FormPreview = z.infer<typeof formPreviewSchema>;
 export type QuestionType = z.infer<typeof questionTypeSchema>;
 export type FormQuestion = z.infer<typeof formQuestionSchema>;
 export type GeneratedForm = z.infer<typeof generatedFormSchema>;
