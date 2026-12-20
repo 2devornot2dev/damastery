@@ -26,6 +26,7 @@ enum BookingStatus {
 enum TaskType {
   DEFAULT
   CHECKFORM
+  FORM_BUILDER
 }
 
 model User {
@@ -54,6 +55,7 @@ model User {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
   systemTasks SystemTask[]
+  documents   Document[]
 }
 
 model ClientProfile {
@@ -138,15 +140,23 @@ model Booking {
 }
 
 model Form {
-  id          String           @id @default(cuid())
-  key         String           @unique
+  id          String             @id @default(cuid())
+  key         String             @unique
   title       String
-  active      Boolean          @default(true)
-  submissions FormSubmission[]
+  description String?
+  status      FormTemplateStatus @default(DRAFT)
+  active      Boolean            @default(false) // true only when PUBLISHED
+  questions   Json               @default("[]") // FormQuestion[]
+  qaMeta      Json? // Optional: { passed, issues, model } from qa.py
 
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  sourceTaskId String?     @unique
+  sourceTask   SystemTask? @relation(fields: [sourceTaskId], references: [id], onDelete: SetNull)
+
+  submissions     FormSubmission[]
   formAssignments FormAssignment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 enum FormStatus {
@@ -222,4 +232,27 @@ model SystemTask {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   userId    String?
+  form      Form?
+}
+
+enum FormTemplateStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Document {
+  id        String @id @default(cuid())
+  title     String
+  fileName  String
+  mimeType  String
+  content   String @db.Text // Extracted plain text from PDF/DOCX/etc.
+  charCount Int // Precomputed on upload for fast budget checks
+  pageCount Int?
+
+  uploadedById String?
+  uploadedBy   User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
