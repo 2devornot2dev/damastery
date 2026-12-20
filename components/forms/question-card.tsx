@@ -3,7 +3,10 @@
 
 import { QUESTION_TYPE_OPTIONS } from "@/context/form-context-config";
 import { useFormEditor } from "@/context/form-context";
-import type { FormQuestion, QuestionType } from "@/lib/validations/form-builder";
+import type {
+  FormQuestion,
+  QuestionType,
+} from "@/lib/validations/form-builder";
 
 interface QuestionCardProps {
   question: FormQuestion;
@@ -32,10 +35,10 @@ export function QuestionCard({ question, index, total }: QuestionCardProps) {
   return (
     <div
       onClick={() => selectQuestion(question.id)}
-      className={`rounded-xl border bg-white p-4 transition-shadow ${
+      className={`rounded-2xl border bg-white p-5 transition-[border-color,box-shadow] duration-150 ${
         isActive
-          ? "border-blue-500 ring-2 ring-blue-100 shadow-sm"
-          : "border-zinc-200 hover:border-zinc-300"
+          ? "border-primary ring-2 ring-primary/10 shadow-sm"
+          : "border-stone-200/80 hover:border-stone-300"
       }`}
     >
       {/* Header row */}

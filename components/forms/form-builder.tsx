@@ -48,8 +48,15 @@ export function FormBuilder() {
     reset,
   } = useFormEditor();
 
-  const { form, activeQuestionId, isDirty, isSaving, isPublishing, isPreviewMode, error } =
-    state;
+  const {
+    form,
+    activeQuestionId,
+    isDirty,
+    isSaving,
+    isPublishing,
+    isPreviewMode,
+    error,
+  } = state;
 
   const [isPickingType, setIsPickingType] = useState(false);
 
@@ -82,7 +89,10 @@ export function FormBuilder() {
   useEffect(() => {
     if (!isPickingType || isPreviewMode) return;
     const frame = requestAnimationFrame(() => {
-      pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      pickerRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
     });
     return () => cancelAnimationFrame(frame);
   }, [isPickingType, isPreviewMode]);
@@ -121,7 +131,7 @@ export function FormBuilder() {
     selectQuestion(id);
     questionRefs.current[id]?.scrollIntoView({
       behavior: "smooth",
-      block: "center",
+      block: "start",
     });
   }
 
@@ -144,7 +154,7 @@ export function FormBuilder() {
   }
 
   async function handleStatusChange(
-    nextStatus: "DRAFT" | "PUBLISHED" | "ARCHIVED"
+    nextStatus: "DRAFT" | "PUBLISHED" | "ARCHIVED",
   ) {
     setPublishing(true);
     setError(null);
@@ -312,7 +322,7 @@ export function FormBuilder() {
                   No questions yet. Click <strong>Add Question</strong> above.
                 </p>
               ) : (
-                <ul className="max-h-[calc(100vh-14rem)] divide-y divide-stone-100 overflow-y-auto p-1.5">
+                <ul className="max-h-[calc(100vh-14rem)] space-y-1 overflow-y-auto p-2">
                   {form.questions.map((q, idx) => {
                     const isActive = activeQuestionId === q.id;
                     const meta = QUESTION_TYPE_META[q.type];
@@ -321,10 +331,10 @@ export function FormBuilder() {
                         <button
                           type="button"
                           onClick={() => handleJumpToQuestion(q.id)}
-                          className={`group flex w-full flex-col gap-1 rounded-xl px-2.5 py-2 text-left transition ${
+                          className={`group flex w-full flex-col gap-1 rounded-xl px-2.5 py-2 text-left ${
                             isActive
                               ? "bg-primary text-primary-foreground shadow-xs"
-                              : "hover:bg-stone-50"
+                              : "bg-transparent hover:bg-stone-100/70"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
